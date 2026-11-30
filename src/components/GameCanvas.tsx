@@ -1,27 +1,37 @@
 import { useEffect, useRef, useState } from 'react'
+import type { SfxKind } from '../game/audio'
+import type { Environment } from '../game/constants'
 import { createGame, type GameApi } from '../game/createGame'
 
 const PORTRAIT_QUERY = '(max-width: 640px)'
 
 type GameCanvasProps = {
+  environment: Environment
   onPigeonFed: () => void
   onPigeonPetted: () => void
   onPigeonBathed: () => void
+  onPigeonPlayed: () => void
+  playSfx: (kind: SfxKind) => void
   onBusyChange: (busy: boolean) => void
   onReady: (api: GameApi) => void
   getHunger: () => number
+  getName: () => string
   reconnect: boolean
   onLoadProgress: (progress: number) => void
   onLoadComplete: () => void
 }
 
 function GameCanvas({
+  environment,
   onPigeonFed,
   onPigeonPetted,
   onPigeonBathed,
+  onPigeonPlayed,
+  playSfx,
   onBusyChange,
   onReady,
   getHunger,
+  getName,
   reconnect,
   onLoadProgress,
   onLoadComplete,
@@ -46,13 +56,16 @@ function GameCanvas({
       onPigeonFed,
       onPigeonPetted,
       onPigeonBathed,
+      onPigeonPlayed,
+      playSfx,
       onBusyChange,
       onReady,
       getHunger,
+      getName,
       reconnect,
       onLoadProgress,
       onLoadComplete,
-    }, isPortrait)
+    }, isPortrait, environment)
     return () => {
       game.destroy(true)
     }
@@ -60,13 +73,17 @@ function GameCanvas({
     onPigeonFed,
     onPigeonPetted,
     onPigeonBathed,
+    onPigeonPlayed,
+    playSfx,
     onBusyChange,
     onReady,
     getHunger,
+    getName,
     reconnect,
     onLoadProgress,
     onLoadComplete,
     isPortrait,
+    environment,
   ])
 
   return (

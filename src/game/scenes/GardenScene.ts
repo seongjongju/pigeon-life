@@ -11,10 +11,17 @@ import {
   SLEEP_CHECK_MIN,
   SLEEP_DURATION,
   SLEEPY_DURATION,
+  SWING_DURATION,
+  SWING_PIVOT_HEIGHT,
+  SWING_ROPE_LENGTH,
   WAKEUP_DURATION,
   type GameLayout,
+  type GardenLayout,
+  type IndoorLayout,
 } from '../constants'
+import type { SfxKind } from '../audio'
 import type { GameApi, GameCallbacks } from '../createGame'
+import { DEFAULT_PIGEON_NAME, normalizePigeonName } from '../gameSave'
 import { Pigeon } from '../objects/Pigeon'
 
 type SleepState = 'awake' | 'sleepy' | 'sleep' | 'wakeup'
@@ -34,6 +41,12 @@ const DIALOGUE_TEXT: Record<DialogueKind, string> = {
   idle: '구구구구구...',
 }
 
+const SWING_PIGEON_LIFT = 33
+const SWING_MAX_ANGLE = 10
+
+// 배경 전환으로 씬이 다시 만들어져도 재접속 대사는 페이지당 한 번만 보여준다.
+let reconnectDialogueShown = false
+
 export class GardenScene extends Phaser.Scene {
   private layout!: GameLayout
   private pigeon!: Pigeon
@@ -43,6 +56,10 @@ export class GardenScene extends Phaser.Scene {
   private seeds: Phaser.GameObjects.Rectangle[] = []
   private splashes: Phaser.GameObjects.Arc[] = []
   private hearts: Phaser.GameObjects.Graphics[] = []
+  private swingFaces: Phaser.GameObjects.Graphics[] = []
+  private swingSeat?: Phaser.GameObjects.Container
+  private swingTween?: Phaser.Tweens.Tween
+  private ridingSwing = false
   private hand?: Phaser.GameObjects.Graphics
   private sleepState: SleepState = 'awake'
   private sleepTimer?: Phaser.Time.TimerEvent
@@ -71,9 +88,14 @@ export class GardenScene extends Phaser.Scene {
   private onPigeonFed: () => void = () => {}
   private onPigeonPetted: () => void = () => {}
   private onPigeonBathed: () => void = () => {}
+  private onPigeonPlayed: () => void = () => {}
+  private playSfx: (kind: SfxKind) => void = () => {}
   private onBusyChange: (busy: boolean) => void = () => {}
   private onReady: (api: GameApi) => void = () => {}
   private getHunger: () => number = () => 100
+  private getName: () => string = () => DEFAULT_PIGEON_NAME
+  private nameText?: Phaser.GameObjects.Text
+  private nameBackground?: Phaser.GameObjects.Graphics
   private reconnect = false
   private onLoadProgress: (progress: number) => void = () => {}
   private onLoadComplete: () => void = () => {}
@@ -87,9 +109,12 @@ export class GardenScene extends Phaser.Scene {
     this.onPigeonFed = data.onPigeonFed ?? (() => {})
     this.onPigeonPetted = data.onPigeonPetted ?? (() => {})
     this.onPigeonBathed = data.onPigeonBathed ?? (() => {})
+    this.onPigeonPlayed = data.onPigeonPlayed ?? (() => {})
+    this.playSfx = data.playSfx ?? (() => {})
     this.onBusyChange = data.onBusyChange ?? (() => {})
     this.onReady = data.onReady ?? (() => {})
     this.getHunger = data.getHunger ?? (() => 100)
+    this.getName = data.getName ?? (() => DEFAULT_PIGEON_NAME)
     this.reconnect = data.reconnect ?? false
     this.onLoadProgress = data.onLoadProgress ?? (() => {})
     this.onLoadComplete = data.onLoadComplete ?? (() => {})
@@ -116,21 +141,29 @@ export class GardenScene extends Phaser.Scene {
 
   create() {
     this.registerPigeonAnimations()
-    this.drawGarden()
+    this.drawBackground()
     this.createFeedBowl(this.layout.feedBowl.x, this.layout.feedBowl.y)
     this.createWaterBowl(this.layout.waterBowl.x, this.layout.waterBowl.y)
+    this.createSwing()
 
     this.pigeon = new Pigeon(this, this.layout.spawn.x, this.layout.spawn.y)
     this.pigeon.setScale(1.5)
     this.pigeon.setDepth(this.pigeon.y)
 
+    this.createNameLabel(this.getName())
+
     this.onReady({
       feed: () => this.feed(),
       bathe: () => this.bathe(),
       pet: () => this.pet(),
+      play: () => this.play(),
+      setName: (name: string) => this.setName(name),
     })
 
-    if (this.reconnect) this.requestDialogue('reconnect')
+    if (this.reconnect && !reconnectDialogueShown) {
+      reconnectDialogueShown = true
+      this.requestDialogue('reconnect')
+    }
     this.scheduleIdleChatter()
     this.scheduleHungerCheck()
 
@@ -206,24 +239,72 @@ export class GardenScene extends Phaser.Scene {
       this.clearSeeds()
       this.clearSplashes()
       this.clearHearts()
+      this.clearSwingFaces()
+      this.swingTween?.remove()
+      this.swingTween = undefined
       this.hand?.destroy()
       this.hand = undefined
+      this.nameText = undefined
+      this.nameBackground = undefined
     })
 
     this.scheduleAutoWalk()
     this.scheduleSleepCheck()
   }
 
+  private createNameLabel(name: string) {
+    const compact = this.layout.width < 700
+    const height = compact ? 26 : 28
+    const text = this.add
+      .text(10, height / 2, `이름 : ${normalizePigeonName(name)}`, {
+        fontFamily: "'Jua', sans-serif",
+        fontSize: compact ? '15px' : '16px',
+        color: '#24301c',
+      })
+      .setOrigin(0, 0.5)
+    const background = this.add.graphics()
+    const container = this.add.container(14, 14, [background, text])
+    container.setDepth(1300)
+
+    this.nameText = text
+    this.nameBackground = background
+    this.drawNameBackground()
+  }
+
+  private drawNameBackground() {
+    const text = this.nameText
+    const background = this.nameBackground
+    if (!text || !background) return
+
+    const height = this.layout.width < 700 ? 26 : 28
+    const width = Math.ceil(text.width) + 20
+    background.clear()
+    background
+      .fillStyle(0x2b2b33)
+      .fillRoundedRect(-2, -2, width + 4, height + 4, 8)
+    background.fillStyle(0xfff8e8).fillRoundedRect(0, 0, width, height, 6)
+  }
+
+  setName(name: string) {
+    if (!this.nameText) return
+    this.nameText.setText(`이름 : ${normalizePigeonName(name)}`)
+    this.drawNameBackground()
+  }
+
   update() {
     // 화면 아래쪽에 있을수록 앞에 그려지되, 그릇 앞에 선 경우에는 비둘기를 앞에 둔다.
     if (this.dragging) return
-    const inFrontOfFeed =
-      Math.abs(this.pigeon.x - this.layout.feedBowl.x) < 70 &&
-      this.pigeon.y > this.layout.feedBowl.y + 8
-    const inFrontOfTub =
-      Math.abs(this.pigeon.x - this.layout.waterBowl.x) < 90 &&
-      this.pigeon.y > this.layout.waterBowl.y + 8
-    this.pigeon.setDepth(this.pigeon.y + (inFrontOfFeed || inFrontOfTub ? 40 : 0))
+    if (this.ridingSwing) {
+      this.pigeon.setDepth(1005)
+    } else {
+      const inFrontOfFeed =
+        Math.abs(this.pigeon.x - this.layout.feedBowl.x) < 70 &&
+        this.pigeon.y > this.layout.feedBowl.y + 8
+      const inFrontOfTub =
+        Math.abs(this.pigeon.x - this.layout.waterBowl.x) < 90 &&
+        this.pigeon.y > this.layout.waterBowl.y + 8
+      this.pigeon.setDepth(this.pigeon.y + (inFrontOfFeed || inFrontOfTub ? 40 : 0))
+    }
 
     if (this.bubble) {
       const nostril = this.pigeon.getNostrilPosition()
@@ -359,6 +440,7 @@ export class GardenScene extends Phaser.Scene {
         const { x, y } = bubble
         bubble.destroy()
         this.popBubble(x, y)
+        this.playSfx('bubblePop')
         this.pigeon.playWakeUp(() => this.finishWake())
       },
     })
@@ -512,6 +594,7 @@ export class GardenScene extends Phaser.Scene {
     this.activePriority = DIALOGUE_PRIORITY[kind]
     this.lastDialogueAt[kind] = this.time.now
     this.positionDialogue()
+    this.playSfx('dialogue')
 
     this.dialogueTweens.push(
       this.tweens.add({
@@ -583,6 +666,11 @@ export class GardenScene extends Phaser.Scene {
     this.clearSeeds()
     this.clearSplashes()
     this.clearHearts()
+    this.clearSwingFaces()
+    this.swingTween?.remove()
+    this.swingTween = undefined
+    this.ridingSwing = false
+    this.pigeon.setAngle(0)
     this.hand?.destroy()
     this.hand = undefined
     this.pigeon.beginAction()
@@ -607,6 +695,7 @@ export class GardenScene extends Phaser.Scene {
           this.layout.feedPeckStand.y,
           this.layout.feedBowl.x,
           () => {
+            this.playSfx('eat')
             this.pigeon.playPeck(() => {
               this.clearSeeds()
               this.onPigeonFed()
@@ -654,6 +743,7 @@ export class GardenScene extends Phaser.Scene {
     if (this.pigeon.isBusy() || this.sleepState !== 'awake') return
     this.startAction()
     this.pigeon.walkForAction(this.layout.bathStand.x, this.layout.bathStand.y, this.layout.waterBowl.x, () => {
+      this.playSfx('bathe')
       this.splashWater()
       this.pigeon.playBath(() => {
         this.clearSplashes()
@@ -717,6 +807,7 @@ export class GardenScene extends Phaser.Scene {
       },
     })
 
+    this.playSfx('pet')
     this.spawnHearts(() => {
       this.onPigeonPetted()
       this.finishAction()
@@ -835,9 +926,17 @@ export class GardenScene extends Phaser.Scene {
     }
   }
 
-  private drawGarden() {
+  private drawBackground() {
+    if (this.layout.environment === 'indoor') {
+      this.drawIndoor(this.layout)
+    } else {
+      this.drawGarden(this.layout)
+    }
+  }
+
+  private drawGarden(layout: GardenLayout) {
     const bg = this.add.graphics()
-    const { width, height, skyHeight, treeX, flowers } = this.layout
+    const { width, height, skyHeight, treeX, flowers } = layout
 
     bg.fillStyle(0xa9dcf2).fillRect(0, 0, width, skyHeight)
     bg.fillStyle(0x7fc95c).fillRect(0, skyHeight, width, height - skyHeight)
@@ -875,6 +974,96 @@ export class GardenScene extends Phaser.Scene {
     for (const flower of flowers) {
       this.drawFlower(bg, flower.x, flower.y)
     }
+  }
+
+  private drawIndoor(layout: IndoorLayout) {
+    const bg = this.add.graphics()
+    const { width, height, wallHeight, window: win, plant } = layout
+
+    // 벽과 벽지 줄무늬
+    bg.fillStyle(0xe7d4b4).fillRect(0, 0, width, wallHeight)
+    bg.fillStyle(0xdfc9a5)
+    for (let x = 24; x < width; x += 72) {
+      bg.fillRect(x, 0, 22, wallHeight)
+    }
+
+    // 걸레받이
+    bg.fillStyle(0x8a5a32).fillRect(0, wallHeight - 16, width, 16)
+    bg.fillStyle(0xb9854c).fillRect(0, wallHeight - 16, width, 4)
+
+    // 나무 바닥
+    bg.fillStyle(0xc49a6c).fillRect(0, wallHeight, width, height - wallHeight)
+    bg.fillStyle(0xb5885b)
+    for (let y = wallHeight + 26; y < height; y += 46) {
+      bg.fillRect(0, y, width, 3)
+    }
+    bg.fillStyle(0xb98d5f)
+    for (let x = 0; x < width; x += 140) {
+      bg.fillRect(x, wallHeight, 3, height - wallHeight)
+    }
+
+    // 창문
+    const wx = win.x
+    const wy = win.y
+    const ww = win.width
+    const wh = win.height
+    bg.fillStyle(0x6b4a2f).fillRect(wx - 10, wy - 10, ww + 20, wh + 20)
+    bg.fillStyle(0xa9dcf2).fillRect(wx, wy, ww, wh)
+    bg.fillStyle(0xd9f2ff).fillRect(wx + 8, wy + 8, ww - 16, 22)
+    bg.fillStyle(0xffffff, 0.75)
+    bg.fillCircle(wx + 34, wy + 38, 12)
+    bg.fillCircle(wx + 48, wy + 34, 9)
+    bg.fillStyle(0xf3e6cf)
+    bg.fillRect(wx + ww / 2 - 4, wy, 8, wh)
+    bg.fillRect(wx, wy + wh / 2 - 4, ww, 8)
+    bg.fillRect(wx - 14, wy + wh, ww + 28, 10)
+
+    // 창문에서 들어오는 햇빛
+    const beamEndX = Math.min(width, wx + ww + 150)
+    bg.fillStyle(0xffe9a8, 0.18)
+    bg.fillPoints(
+      [
+        new Phaser.Geom.Point(wx + 6, wy + wh),
+        new Phaser.Geom.Point(wx + ww - 6, wy + wh),
+        new Phaser.Geom.Point(beamEndX, height),
+        new Phaser.Geom.Point(wx + 30, height),
+      ],
+      true,
+    )
+
+    // 러그
+    bg.fillStyle(0x8f6f5a, 0.22).fillEllipse(width / 2, wallHeight + 120, width * 0.4, 84)
+    bg.fillStyle(0xb08b70, 0.18).fillEllipse(width / 2, wallHeight + 120, width * 0.3, 56)
+
+    // 벽 액자
+    bg.fillStyle(0x6b4a2f).fillRect(40, 60, 72, 56)
+    bg.fillStyle(0xfff8e8).fillRect(46, 66, 60, 44)
+    bg.fillStyle(0x7fc95c).fillRect(52, 96, 48, 8)
+    bg.fillStyle(0xe07a9a).fillCircle(66, 84, 6)
+    bg.fillStyle(0xf2e6a8).fillCircle(88, 82, 5)
+
+    // 화분
+    this.drawPlant(bg, plant.x, plant.y)
+  }
+
+  private drawPlant(
+    g: Phaser.GameObjects.Graphics,
+    x: number,
+    y: number,
+  ) {
+    g.fillStyle(0x6b4a2f).fillRect(x - 25, y - 4, 50, 10)
+    g.fillStyle(0xa05c3b)
+    g.fillRect(x - 20, y, 40, 30)
+    g.fillStyle(0xc97a50).fillRect(x - 16, y + 2, 8, 24)
+
+    g.fillStyle(0x3f7a36).fillRect(x - 3, y - 58, 6, 56)
+    g.fillStyle(0x4f9640)
+    g.fillCircle(x - 18, y - 58, 18)
+    g.fillCircle(x + 18, y - 52, 16)
+    g.fillCircle(x, y - 78, 20)
+    g.fillStyle(0x63ad4c)
+    g.fillCircle(x - 14, y - 66, 10)
+    g.fillCircle(x + 10, y - 72, 9)
   }
 
   private drawFlower(
@@ -933,5 +1122,185 @@ export class GardenScene extends Phaser.Scene {
     props.fillStyle(0xdde0e6).fillRoundedRect(x + 71, y - 43, 28, 12, 2)
     props.fillStyle(0x7a63a8).fillRect(x + 74, y - 37, 22, 2)
     props.setDepth(y + 4)
+  }
+
+  private swingPivot() {
+    return {
+      x: this.layout.swing.x,
+      y: this.layout.swing.y - SWING_PIVOT_HEIGHT,
+    }
+  }
+
+  private swingApproach() {
+    return {
+      x: this.layout.swing.x - 46,
+      y: this.layout.swing.y - 8,
+    }
+  }
+
+  private createSwing() {
+    const { x, y } = this.layout.swing
+    const pivot = this.swingPivot()
+
+    const frame = this.add.graphics()
+    frame.fillStyle(0x2f4a25, 0.18)
+    frame.fillEllipse(x - 52, y + 4, 30, 10)
+    frame.fillEllipse(x + 52, y + 4, 30, 10)
+    frame.fillStyle(0x6b4a2f)
+    frame.fillRect(x - 58, pivot.y, 12, SWING_PIVOT_HEIGHT)
+    frame.fillRect(x + 46, pivot.y, 12, SWING_PIVOT_HEIGHT)
+    frame.fillStyle(0x8a5a32).fillRect(x - 66, pivot.y - 10, 132, 12)
+    frame.fillStyle(0x5d3b1f).fillRect(x - 66, pivot.y + 2, 132, 4)
+    frame.setDepth(y - 2)
+
+    const seat = this.add.graphics()
+    seat.lineStyle(3, 0xb9854c)
+    seat.lineBetween(-20, 0, -20, SWING_ROPE_LENGTH)
+    seat.lineBetween(20, 0, 20, SWING_ROPE_LENGTH)
+    seat.fillStyle(0x6b4a2f).fillRoundedRect(-26, SWING_ROPE_LENGTH - 4, 52, 10, 2)
+    seat.fillStyle(0xb9854c).fillRect(-24, SWING_ROPE_LENGTH - 3, 48, 4)
+
+    this.swingSeat = this.add.container(pivot.x, pivot.y, [seat])
+    this.swingSeat.setDepth(y - 1)
+  }
+
+  private play() {
+    if (this.pigeon.isBusy() || this.sleepState !== 'awake') return
+    this.startAction()
+    const approach = this.swingApproach()
+    this.pigeon.walkForAction(approach.x, approach.y, this.layout.swing.x, () =>
+      this.startSwingRide(),
+    )
+  }
+
+  private startSwingRide() {
+    const pivot = this.swingPivot()
+    this.ridingSwing = true
+    this.pigeon.playIdle()
+    this.pigeon.setDepth(1005)
+
+    // 그릇 앞에서 그네 판 위로 살짝 뛰어오른다.
+    this.tweens.add({
+      targets: this.pigeon,
+      x: pivot.x,
+      y: pivot.y + SWING_ROPE_LENGTH - SWING_PIGEON_LIFT,
+      duration: 480,
+      ease: 'Quad.easeOut',
+      onComplete: () => {
+        this.syncSwingPigeon(0)
+        const motion = { phase: 0 }
+        this.swingTween = this.tweens.add({
+          targets: motion,
+          phase: Math.PI * 4,
+          duration: SWING_DURATION,
+          ease: 'Linear',
+          onUpdate: () => this.syncSwingPigeon(Math.sin(motion.phase) * SWING_MAX_ANGLE),
+          onComplete: () => {
+            this.swingTween = undefined
+            this.syncSwingPigeon(0)
+            this.endSwingRide()
+          },
+        })
+        this.playSfx('swing')
+        this.spawnSwingFaces()
+      },
+    })
+  }
+
+  private syncSwingPigeon(angle: number) {
+    const pivot = this.swingPivot()
+    const radius = SWING_ROPE_LENGTH - SWING_PIGEON_LIFT
+    const rad = Phaser.Math.DegToRad(angle)
+
+    this.swingSeat?.setAngle(angle)
+    this.pigeon.setPosition(
+      pivot.x + Math.sin(rad) * radius,
+      pivot.y + Math.cos(rad) * radius,
+    )
+    this.pigeon.setAngle(angle)
+    this.pigeon.setDepth(1005)
+  }
+
+  private endSwingRide() {
+    const approach = this.swingApproach()
+    this.tweens.add({
+      targets: this.pigeon,
+      x: approach.x,
+      y: approach.y,
+      angle: 0,
+      duration: 520,
+      ease: 'Quad.easeIn',
+      onComplete: () => {
+        this.ridingSwing = false
+        this.clearSwingFaces()
+        this.pigeon.setDepth(approach.y)
+        this.onPigeonPlayed()
+        this.finishAction()
+      },
+    })
+  }
+
+  private spawnSwingFaces() {
+    const total = 5
+    for (let i = 0; i < total; i++) {
+      const face = this.createSwingFace(
+        this.pigeon.x + Phaser.Math.Between(-16, 16),
+        this.pigeon.y - Phaser.Math.Between(6, 22),
+      )
+      this.swingFaces.push(face)
+      this.tweens.add({
+        targets: face,
+        x: face.x + Phaser.Math.Between(-14, 14),
+        y: face.y - Phaser.Math.Between(38, 68),
+        alpha: 0,
+        duration: Phaser.Math.Between(900, 1200),
+        delay: 240 + i * 150,
+        ease: 'Sine.easeOut',
+        onComplete: () => {
+          const index = this.swingFaces.indexOf(face)
+          if (index === -1) return
+          this.swingFaces.splice(index, 1)
+          face.destroy()
+        },
+      })
+    }
+  }
+
+  private createSwingFace(x: number, y: number) {
+    const face = this.add.graphics({ x, y })
+    const pixels = [
+      '....KKKK....',
+      '..KKYYYYKK..',
+      '.KYYYYYYYYK.',
+      'KYYYYYYYYYYK',
+      'KYYKKYYKKYYK',
+      'KYYKKYYKKYYK',
+      'KYYYYYYYYYYK',
+      'KYYKYYYYKYYK',
+      'KYYYKKKKYYYK',
+      '.KYYYYYYYYK.',
+      '..KKYYYYKK..',
+      '....KKKK....',
+    ]
+
+    face.fillStyle(0x2b2b33)
+    for (let row = 0; row < pixels.length; row++) {
+      for (let col = 0; col < pixels[row].length; col++) {
+        if (pixels[row][col] === 'K') face.fillRect(col * 2, row * 2, 2, 2)
+      }
+    }
+    face.fillStyle(0xffd94a)
+    for (let row = 0; row < pixels.length; row++) {
+      for (let col = 0; col < pixels[row].length; col++) {
+        if (pixels[row][col] === 'Y') face.fillRect(col * 2, row * 2, 2, 2)
+      }
+    }
+    face.setDepth(1002)
+    return face
+  }
+
+  private clearSwingFaces() {
+    for (const face of this.swingFaces) face.destroy()
+    this.swingFaces = []
   }
 }

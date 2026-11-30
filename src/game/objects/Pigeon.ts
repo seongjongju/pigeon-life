@@ -169,7 +169,7 @@ export class Pigeon extends Phaser.GameObjects.Container {
     })
   }
 
-  private playIdle() {
+  playIdle() {
     this.sprite.play('pigeon-idle', true)
   }
 }
