@@ -1145,3 +1145,32 @@ npm run preview  # 빌드 결과 미리보기
   - 정상 첫 진입: 0% → 100% → 이름 입력 모달 전환 확인
   - IndexedDB 응답 없음 강제 재현: 0%로 멈췄다가 2초 후 게임 마운트, 4초 안에 이름 입력 모달 진입 확인
   - 콘솔 예외 없음
+
+## 2026-12-01 — 26차 개발: 모바일 설정 모달 스크롤과 iOS 소리 재생 수정
+
+### 작업 범위
+
+- 모바일에서 설정 모달의 위아래가 잘리는 문제 수정
+- iOS Safari에서 BGM/효과음이 나지 않는 문제 수정
+
+### 확인한 원인
+
+- `.settings-panel`에는 `.modal-panel`과 달리 `max-height`/`overflow-y`가 없어 화면보다 긴 패널이 잘림
+- iOS는 Web Audio를 벨소리 채널로 라우팅하고, 첫 제스처에서 오디오 세션/컨텍스트 잠금 해제가 필요함
+
+### 수정한 파일
+
+| 파일 | 변경 내용 |
+|---|---|
+| `src/App.css` | 설정 패널에 `max-height: calc(100svh - 32px)`, `overflow-y: auto`, 관성 스크롤 추가 |
+| `src/game/audio.ts` | 첫 제스처에서 `navigator.audioSession.type = 'playback'` 설정, 무음 버퍼 재생, 잠금 해제 재시도 및 이벤트 확대 |
+| `WORK_LOG.md` | 26차 개발 기록 추가 |
+
+### 확인한 항목
+
+- `npm run lint`, `npm run build` 통과
+- Headless Chrome + CDP 모바일 에뮬레이션(390×844) 실측
+  - 설정 패널 상단 16px, 하단 828px로 화면(844px) 안에 완전히 들어옴
+  - `clientHeight` 806, `scrollHeight` 854, `overflow-y: auto`로 스크롤 가능 확인
+  - 터치 제스처에서 `audioSession.type = 'playback'` 설정 확인
+- 실제 iOS 기기에서의 음소거 스위치 동작은 별도 확인이 필요하다.

@@ -18,6 +18,16 @@ export type SoundSettings = {
 
 type StoredSettings = SoundSettings & { version: number }
 
+// iOS Safari는 Web Audio를 벨소리 채널로 보내 무음 스위치와 자동재생 정책에 묶인다.
+function primeIosAudioSession() {
+  try {
+    const nav = navigator as Navigator & { audioSession?: { type: string } }
+    if (nav.audioSession) nav.audioSession.type = 'playback'
+  } catch {
+    // 지원하지 않는 브라우저에서는 아무 것도 하지 않는다.
+  }
+}
+
 type Song = {
   bpm: number
   lead: readonly (number | null)[]
@@ -186,6 +196,9 @@ export class SoundPlayer {
 
     window.addEventListener('pointerdown', this.unlock, { passive: true })
     window.addEventListener('touchstart', this.unlock, { passive: true })
+    window.addEventListener('touchend', this.unlock, { passive: true })
+    window.addEventListener('mousedown', this.unlock, { passive: true })
+    window.addEventListener('mouseup', this.unlock, { passive: true })
     window.addEventListener('keydown', this.unlock)
   }
 
@@ -286,20 +299,59 @@ export class SoundPlayer {
 
     window.clearInterval(this.timer)
     window.clearTimeout(this.switchTimer)
-    window.removeEventListener('pointerdown', this.unlock)
-    window.removeEventListener('touchstart', this.unlock)
-    window.removeEventListener('keydown', this.unlock)
+    this.removeUnlockListeners()
     void this.ctx?.close().catch(() => {})
   }
 
-  private unlock = () => {
-    if (this.unlocked || this.disposed) return
-    this.unlocked = true
+  private removeUnlockListeners() {
     window.removeEventListener('pointerdown', this.unlock)
     window.removeEventListener('touchstart', this.unlock)
+    window.removeEventListener('touchend', this.unlock)
+    window.removeEventListener('mousedown', this.unlock)
+    window.removeEventListener('mouseup', this.unlock)
     window.removeEventListener('keydown', this.unlock)
-    void this.ctx?.resume().catch(() => {})
-    this.applyGain()
+  }
+
+  // 첫 제스처에서 아주 짧은 무음 소스를 재생해 iOS의 Web Audio 잠금을 푼다.
+  private playUnlockTone() {
+    const ctx = this.ctx
+    if (!ctx) return
+    try {
+      const buffer = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * 0.05)), ctx.sampleRate)
+      const source = ctx.createBufferSource()
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      source.buffer = buffer
+      source.connect(gain)
+      gain.connect(ctx.destination)
+      source.start(0)
+      source.onended = () => {
+        source.disconnect()
+        gain.disconnect()
+      }
+    } catch {
+      // 잠금 해제 실패는 게임 진행을 막지 않는다.
+    }
+  }
+
+  private unlock = () => {
+    const ctx = this.ctx
+    if (!ctx || this.disposed) return
+    primeIosAudioSession()
+    if (this.unlocked) return
+
+    this.playUnlockTone()
+    void ctx
+      .resume()
+      .then(() => {
+        if (this.disposed || ctx.state !== 'running') return
+        this.unlocked = true
+        this.removeUnlockListeners()
+        this.applyGain()
+      })
+      .catch(() => {
+        // 다음 제스처에서 다시 시도한다.
+      })
   }
 
   private applyGain() {
