@@ -1,0 +1,37 @@
+:root {
+  --bg: #eaf3df;
+  --panel: #ffffff;
+  --border: #c9dcb6;
+  --text: #4a5542;
+  --text-strong: #24301c;
+  --accent: #5a9e3a;
+
+  font-family: 'Jua', system-ui, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100svh;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+h1 {
+  margin: 0;
+}
