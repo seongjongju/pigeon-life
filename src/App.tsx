@@ -27,6 +27,7 @@ const STAT_ANIMATION_MS = 1200
 const STAT_DECAY = 2
 const STAT_DECAY_MS = 60000
 const OFFLINE_DECAY_LIMIT_MS = 24 * 60 * 60 * 1000
+const SPLASH_FALLBACK_MS = 8000
 const STORAGE_WARNING =
   '이 앱을 접속한 브라우저의 쿠키 또는 캐시를 삭제할 경우 기록이 지워집니다.'
 
@@ -282,6 +283,13 @@ function App() {
     const id = window.setTimeout(() => setShowSplash(false), 700)
     return () => window.clearTimeout(id)
   }, [loadProgress, gameReady])
+
+  // 로더/저장 이벤트가 오지 않아도 첫 진입에서 스플래시에 갇히지 않게 한다.
+  useEffect(() => {
+    if (!showSplash) return
+    const id = window.setTimeout(() => setShowSplash(false), SPLASH_FALLBACK_MS)
+    return () => window.clearTimeout(id)
+  }, [showSplash])
 
   const handlePigeonFed = useCallback(
     () => setHunger((value) => Math.min(100, value + HUNGER_GAIN)),

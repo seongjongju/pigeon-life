@@ -29,6 +29,24 @@ const SAVE_KEY = 'save'
 export const SAVE_VERSION = 3
 export const DEFAULT_PIGEON_NAME = '비둘기'
 export const MAX_PIGEON_NAME_LENGTH = 12
+const SAVE_LOAD_TIMEOUT_MS = 2000
+
+// IndexedDB가 첫 생성/권한 문제로 응답하지 않아도 게임 시작을 막지 않는다.
+function withTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => resolve(fallback), SAVE_LOAD_TIMEOUT_MS)
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        window.clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
 
 export function normalizePigeonName(value: unknown): string {
   if (typeof value !== 'string') return DEFAULT_PIGEON_NAME
@@ -138,7 +156,8 @@ function parseSave(value: unknown): StoredGameSave | null {
 
 export async function loadGameSave(): Promise<StoredGameSave | null> {
   try {
-    return parseSave(await readSave())
+    const value = await withTimeout(readSave(), undefined)
+    return parseSave(value)
   } catch {
     return null
   }
