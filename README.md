@@ -8,12 +8,10 @@
 
 - [주요 기능](#주요-기능)
 - [실행 방법](#실행-방법)
-- [Cloudflare Worker 배포](#cloudflare-worker-배포)
 - [조작 방법](#조작-방법)
 - [상태 시스템](#상태-시스템)
 - [첫 실행과 설정](#첫-실행과-설정)
 - [소리](#소리)
-- [알림](#알림)
 - [저장 데이터](#저장-데이터)
 - [모바일 홈화면 추가](#모바일-홈화면-추가)
 - [프로젝트 구조](#프로젝트-구조)
@@ -51,70 +49,18 @@ Node.js와 npm이 설치된 환경에서 실행합니다.
 
 ```bash
 npm install
-npm run dev         # 개발 서버: http://localhost:5173
-npm run push-server # 푸시 서버: http://localhost:8787 (알림 사용 시)
+npm run dev      # 개발 서버: http://localhost:5173
 ```
 
 프로덕션 빌드와 미리보기는 다음 명령을 사용합니다.
 
 ```bash
-npm run lint       # Oxlint 검사
-npm run build      # 타입 검사 + 프로덕션 빌드
-npm run preview    # 빌드 결과 미리보기: http://localhost:4173
-npm run worker:dev # Worker 로컬 에뮬레이션 (선택)
+npm run lint     # Oxlint 검사
+npm run build    # 타입 검사 + 프로덕션 빌드
+npm run preview  # 빌드 결과 미리보기: http://localhost:4173
 ```
 
-게임 화면 자체는 서버 없이 동작하지만, 웹 푸시 알림을 사용하려면 API 서버가 필요합니다. 로컬에서는 `push-server`(Node)를 실행하고, Vite dev/preview 서버는 `/api` 요청을 `http://localhost:8787`로 프록시합니다. 운영에서는 아래의 Cloudflare Worker를 사용합니다.
-
-## Cloudflare Worker 배포
-
-Cloudflare Pages는 정적 호스팅이라 `server/index.js`를 실행할 수 없습니다. 운영 푸시는 `worker/index.js`를 Cloudflare Worker로 배포해 처리하고, `server/index.js`는 로컬 개발용으로 유지합니다.
-
-### 1. KV 네임스페이스 생성
-
-구독 정보와 알림 상태는 Workers KV에 저장합니다.
-
-```bash
-npx wrangler kv namespace create PIGEON_PUSH
-npx wrangler kv namespace create PIGEON_PUSH --preview
-```
-
-나온 ID를 `wrangler.toml`의 `id`와 `preview_id`에 넣습니다. 기본값은 로컬 실행용 자리표시자입니다.
-
-### 2. VAPID 시크릿 설정
-
-VAPID 키는 Worker가 생성하지 않고 시크릿으로 주입합니다.
-
-```bash
-node -e "import('web-push').then((m) => console.log(JSON.stringify(m.generateVAPIDKeys(), null, 2)))"
-npx wrangler secret put VAPID_PUBLIC_KEY
-npx wrangler secret put VAPID_PRIVATE_KEY
-npx wrangler secret put VAPID_SUBJECT
-npx wrangler secret put PUSH_ALLOWED_ORIGINS
-```
-
-- `VAPID_SUBJECT` 예: `mailto:pigeon-life@example.com`
-- `PUSH_ALLOWED_ORIGINS` 예: `https://pigeon-life.pages.dev,http://localhost:5173`
-
-개인키는 `.env`, 저장소, 로그에 남기지 않습니다.
-
-### 3. Worker 배포
-
-```bash
-npm run worker:deploy
-```
-
-Cron Trigger가 `*/1 * * * *`로 등록되어 매분 상태를 검사합니다. Workers Cron의 최소 간격이 1분이라 기존 Node 서버의 10초 검사와 달라지지만, 게임 상태 감소 주기가 60초이므로 알림 타이밍은 같습니다. 배포 후 `https://<worker 주소>/api/health`에서 `{"ok":true,...}`를 확인합니다.
-
-### 4. Pages 빌드
-
-Pages의 빌드 환경변수에 Worker 주소를 넣고 `npm run build`를 실행합니다. 이 값은 빌드 시 클라이언트에 주입됩니다.
-
-```bash
-VITE_PUSH_API_BASE=https://pigeon-life-push.<account>.workers.dev/api npm run build
-```
-
-설정 가능한 환경변수는 [`.env.example`](./.env.example)에 정리했습니다. `.env`와 `.env.*`는 Git에 올라가지 않도록 `.gitignore`에 포함되어 있습니다. 외부 데이터베이스는 사용하지 않습니다.
+게임은 서버나 외부 데이터베이스 없이 브라우저 로컬에서 동작합니다.
 
 ## 조작 방법
 
@@ -146,7 +92,7 @@ VITE_PUSH_API_BASE=https://pigeon-life-push.<account>.workers.dev/api npm run bu
 
 - 모든 상태값은 0~100 범위입니다.
 - 접속 중에는 60초마다 각 상태값이 2씩 감소합니다.
-- 재접속 시에는 마지막 접속 시각부터 경과한 시간만큼 같은 비율로 감소하며, 최대 24시간까지만 반영됩니다.
+- 재접속 시에는 마지막 접속 시각부터 경과한 시간만큼 같은 비율로 감소하며, 최대 24시간까지만 반영합니다.
 - 상태값이 0이 되어도 비둘기는 죽거나 아프지 않고, 표정과 행동만 달라집니다.
 - 애정도, 경험치, 레벨, 코인, 보상, 미션, 상점, 성장/진화 시스템은 없습니다.
 
@@ -189,27 +135,7 @@ VITE_PUSH_API_BASE=https://pigeon-life-push.<account>.workers.dev/api npm run bu
 - BGM과 효과음은 **기본 음소거** 상태로 시작합니다.
 - 브라우저 자동 재생 정책 때문에 저장된 음소거 해제 상태라도 새로고침 직후에는 소리가 나지 않고, 사용자가 한 번 클릭·터치하거나 키를 누른 뒤에 적용됩니다.
 - 설정에서 BGM과 효과음을 각각 켜고 끌 수 있고, 볼륨도 독립적으로 조절됩니다.
-
-## 알림
-
-설정의 **알림 켜기** 버튼을 누르면 브라우저 권한을 요청하고 푸시 구독을 서버에 등록합니다. 같은 버튼이 **알림 끄기**로 바뀌며, 다시 누르면 구독을 해제합니다.
-
-- 포만감이 60 이하: `주인님 배고파요~`
-- 기분이 60 이하: `주인님 보고싶어요~`
-- 청결도가 60 이하: `목욕 준비중...`
-
-알림 제목은 `Pigeon Life`, 아이콘은 `/icon-192.png`입니다. 알림을 누르면 이미 열린 앱 탭을 활성화하거나, 없으면 앱을 엽니다.
-
-동작 방식은 다음과 같습니다.
-
-1. 브라우저에서 서비스 워커(`/sw.js`)를 등록하고 `PushManager`로 구독합니다.
-2. VAPID 공개키는 `/api/vapid-public-key`에서 받습니다. 로컬 Node 서버는 키가 없으면 첫 실행 때 생성해 로컬 JSON에 저장하고, 운영 Worker는 시크릿으로 주입한 `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`를 사용합니다.
-3. 클라이언트는 구독 정보와 현재 상태를 `/api/subscribe`로 보내고, 이후 상태가 바뀔 때마다 `/api/state`로 전송합니다.
-4. 서버는 저장된 상태와 저장 시각을 기준으로 60초당 2씩 감소한 현재 상태를 계산합니다. 오프라인 감소는 최대 24시간까지만 반영합니다.
-5. 상태가 60 이하로 처음 내려가면 푸시를 한 번 보내고, 60을 초과해 회복되면 다시 알릴 수 있게 초기화합니다.
-6. 운영 Worker는 1분 Cron으로 전체 구독을 검사하고, 상태를 Workers KV에 저장합니다. 푸시 전송은 Web Crypto로 VAPID 서명과 `aes128gcm` 암호화를 직접 수행합니다.
-
-API 서버가 응답하지 않으면 푸시 알림도 오지 않습니다. 실제 모바일 홈화면 앱에서 장시간 푸시를 받으려면 [Cloudflare Worker 배포](#cloudflare-worker-배포)가 필요합니다. 브라우저 알림을 허용하지 않으면 알림을 받을 수 없으며, 이 내용은 설명서에도 표시됩니다.
+- 앱이 백그라운드로 내려가거나 탭이 숨겨지면 BGM과 효과음을 일시 중단하고, 다시 돌아오면 이전 설정을 복원합니다.
 
 ## 저장 데이터
 
@@ -244,7 +170,6 @@ interface GameSave {
 |---|---|
 | `pigeon-life-audio` | BGM/효과음 음소거 및 볼륨 설정 (`version: 2`) |
 | `pigeon-life-visited` | 재접속 여부 판단용 방문 기록 |
-| `pigeon-life-push-client` | 푸시 서버에 등록된 클라이언트 ID |
 
 일시적인 애니메이션 상태는 영구 저장 데이터에 포함하지 않습니다.
 
@@ -274,7 +199,6 @@ OG/Twitter 공유 이미지는 전용 `og-image.png`(1200×630)를 사용하며,
 ```text
 pigeon-life/
 ├── index.html
-├── .env.example             # 클라이언트/서버 환경변수 예시
 ├── public/
 │   ├── assets/pigeons/       # 비둘기 스프라이트 시트
 │   ├── favicon.svg           # 크림 배경 + 픽셀 비둘기
@@ -283,15 +207,9 @@ pigeon-life/
 │   ├── icon-192.png
 │   ├── icon-512.png
 │   ├── manifest.webmanifest
-│   └── sw.js                 # 푸시/알림 클릭 처리 서비스 워커
-├── server/
-│   ├── index.js              # 로컬 개발용 푸시 서버
-│   └── data/                 # 로컬 JSON 저장소(.gitignore)
-├── worker/
-│   └── index.js              # 운영 Worker: VAPID·구독·상태·푸시 전송
-├── wrangler.toml             # Worker/KV/Cron 설정
+│   └── og-image.svg/png
 ├── src/
-│   ├── App.tsx               # react UI, 모달, 상태, 저장 흐름
+│   ├── App.tsx               # React UI, 모달, 상태, 저장 흐름
 │   ├── App.css
 │   ├── index.css
 │   ├── main.tsx
@@ -302,7 +220,6 @@ pigeon-life/
 │       ├── constants.ts      # 레이아웃과 배경별 좌표
 │       ├── createGame.ts     # Phaser 게임 설정과 GameApi
 │       ├── gameSave.ts       # IndexedDB 저장/복원
-│       ├── pushNotifications.ts # 알림 권한·구독·상태 동기화
 │       ├── objects/
 │       │   └── Pigeon.ts     # 스프라이트/애니메이션/이동
 │       └── scenes/
@@ -310,7 +227,7 @@ pigeon-life/
 └── WORK_LOG.md               # 단계별 개발 기록
 ```
 
-React는 화면 레이아웃·상태 표시·모달·저장 흐름을 담당하고, Phaser는 게임 세계와 비둘기 연출을 담당합니다. 알림 구독과 푸시 전송은 로컬에서는 `server/index.js`, 운영에서는 `worker/index.js`가 담당합니다.
+React는 화면 레이아웃·상태 표시·모달·저장 흐름을 담당하고, Phaser는 게임 세계와 비둘기 연출을 담당합니다.
 
 ## 주의 사항
 
@@ -318,15 +235,8 @@ React는 화면 레이아웃·상태 표시·모달·저장 흐름을 담당하�
 - 배경 전환 시 씬이 다시 생성되므로 진행 중인 먹기·목욕·그네 타기가 중단되고 상태 상승도 지급되지 않습니다.
 - Phaser 번들 때문에 `npm run build` 시 500kB 이상 청크 경고가 출력될 수 있지만 빌드 실패는 아닙니다.
 - Vite dev 서버와 `npm run preview`를 동시에 실행하면 devtools 플러그인 정리 오류가 날 수 있으므로, 미리보기 전에 개발 서버를 종료하세요.
-- Cloudflare Pages는 정적 호스팅이므로 `server/index.js`를 그대로 실행할 수 없습니다. 프론트는 Pages, 푸시 API는 Cloudflare Worker를 사용합니다.
-- 운영 Worker의 VAPID 키는 시크릿 필수이며, Worker가 키를 새로 생성하지 않습니다. KV ID를 넣지 않으면 구독 상태가 저장되지 않습니다.
-- Workers Cron은 1분 간격이 최소이며, KV는 최종 일관성이 있어 알림이 수십 초 지연될 수 있습니다.
-- 로컬 Node 서버는 구독/알림 상태를 `server/data/push-state.json`에 저장하고, 환경변수 VAPID 키를 쓰면 개인키를 파일에 저장하지 않습니다.
-- 서비스 워커와 푸시 구독은 HTTPS 또는 `localhost`에서만 동작합니다. Pages와 Worker 모두 HTTPS여야 합니다.
-- API 요청은 `PUSH_ALLOWED_ORIGINS`에 등록된 출처만 허용합니다. 운영에서는 VAPID 개인키를 시크릿으로 설정하세요.
-- 브라우저에서 알림을 차단하면 설정에서 다시 허용하기 전까지 알림을 받을 수 없습니다.
-- 외부 푸시 서비스를 통한 실제 기기 송수신은 Worker 배포와 시크릿 설정 후 확인해야 합니다.
+- 브라우저 자동 재생 정책과 기기 음소거 스위치에 따라 소리 재생이 제한될 수 있습니다.
 
 ## 개발 기록
 
-단계별 작업 범위, 수정 파일, 검증 결과는 [`WORK_LOG.md`](./WORK_LOG.md)에 정리되어 있습니다. 현재까지 `npm run lint`와 `npm run build`가 통과했고, 주요 기능과 알림 설정 흐름은 Headless Chrome + CDP로 실제 동작을 검증했습니다.
+단계별 작업 범위, 수정 파일, 검증 결과는 [`WORK_LOG.md`](./WORK_LOG.md)에 정리되어 있습니다.

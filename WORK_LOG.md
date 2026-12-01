@@ -1174,3 +1174,45 @@ npm run preview  # 빌드 결과 미리보기
   - `clientHeight` 806, `scrollHeight` 854, `overflow-y: auto`로 스크롤 가능 확인
   - 터치 제스처에서 `audioSession.type = 'playback'` 설정 확인
 - 실제 iOS 기기에서의 음소거 스위치 동작은 별도 확인이 필요하다.
+
+## 2026-12-01 — 27차 개발: 푸시/KV/서버 제거와 백그라운드 소리 일시중단
+
+### 작업 범위
+
+- 웹 푸시 알림, KV/Worker/Node 푸시 서버, 관련 설정·의존성·문서 제거
+- 앱이 백그라운드/숨김 상태가 되면 BGM·효과음을 일시중단하고, 복귀 시 기존 설정 복원
+
+### 삭제한 파일
+
+| 파일 | 이유 |
+|---|---|
+| `server/index.js` | 로컬 Node 푸시 서버 제거 |
+| `worker/index.js` | Cloudflare Worker 푸시 API 제거 |
+| `wrangler.toml` | Worker/KV/Cron 설정 제거 |
+| `src/game/pushNotifications.ts` | 푸시 권한·구독·상태 동기화 제거 |
+| `public/sw.js` | push/notificationclick 전용 서비스 워커 제거 |
+| `.env.example`, `.env.production` | 푸시 API/VAPID 환경변수 제거 |
+
+### 수정한 파일
+
+| 파일 | 변경 내용 |
+|---|---|
+| `src/App.tsx` | 알림 상태/토글/설정 섹션/설명서 알림 항목 제거, push 상태 동기화 제거, 기존 등록 서비스 워커 unregister 정리 추가 |
+| `src/game/audio.ts` | `visibilitychange` 처리 추가. hidden 시 `AudioContext.suspend()`, visible+unlocked 시 `resume()` 후 `nextNoteTime` 재설정 및 gain 복원. unlock 재시도 허용 |
+| `package.json` | `web-push`, `wrangler`, push/worker 스크립트 제거 |
+| `vite.config.ts` | `/api` 프록시 제거 |
+| `.gitignore` | `.env*`, `server/data/`, `.wrangler/` 규칙 정리 |
+| `README.md` | 푸시/Worker/KV/서버 문서 제거, 서버 없는 로컬 저장 구조로 정리, 백그라운드 소리 일시중단 설명 추가 |
+
+### 확인한 항목
+
+- `npm install` 후 `npm ls web-push wrangler` 결과 비어 있음
+- 소스에서 push/worker/VAPID 관련 참조 제거 확인 (`WORK_LOG.md`, `package-lock.json`, `node_modules` 제외)
+- `npm run lint` 통과
+- `npm run build` 통과 (기존 Phaser 번들 크기 경고만 존재)
+- 실제 모바일 기기 백그라운드 전환/iOS 오디오 복귀는 이 환경에서 실기기 확인하지 못했다.
+
+### 참고
+
+- PWA manifest/아이콘/메타태그는 유지했다.
+- 기존 사용자 브라우저에 남아 있을 수 있는 push 서비스 워커는 앱 로드 시 unregister 시도한다.

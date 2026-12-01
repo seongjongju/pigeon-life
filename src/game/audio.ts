@@ -200,6 +200,7 @@ export class SoundPlayer {
     window.addEventListener('mousedown', this.unlock, { passive: true })
     window.addEventListener('mouseup', this.unlock, { passive: true })
     window.addEventListener('keydown', this.unlock)
+    document.addEventListener('visibilitychange', this.handleVisibility)
   }
 
   setEnvironment(environment: Environment) {
@@ -300,6 +301,7 @@ export class SoundPlayer {
     window.clearInterval(this.timer)
     window.clearTimeout(this.switchTimer)
     this.removeUnlockListeners()
+    document.removeEventListener('visibilitychange', this.handleVisibility)
     void this.ctx?.close().catch(() => {})
   }
 
@@ -310,6 +312,27 @@ export class SoundPlayer {
     window.removeEventListener('mousedown', this.unlock)
     window.removeEventListener('mouseup', this.unlock)
     window.removeEventListener('keydown', this.unlock)
+  }
+
+  // 앱이 백그라운드로 가면 소리를 멈추고, 돌아오면 이전 설정을 복원한다.
+  private handleVisibility = () => {
+    const ctx = this.ctx
+    if (!ctx || this.disposed) return
+
+    if (document.visibilityState === 'hidden') {
+      void ctx.suspend().catch(() => {})
+      return
+    }
+
+    if (!this.unlocked) return
+    void ctx
+      .resume()
+      .then(() => {
+        if (this.disposed || ctx.state !== 'running') return
+        this.nextNoteTime = ctx.currentTime + 0.05
+        this.applyGain()
+      })
+      .catch(() => {})
   }
 
   // 첫 제스처에서 아주 짧은 무음 소스를 재생해 iOS의 Web Audio 잠금을 푼다.
@@ -338,7 +361,7 @@ export class SoundPlayer {
     const ctx = this.ctx
     if (!ctx || this.disposed) return
     primeIosAudioSession()
-    if (this.unlocked) return
+    if (this.unlocked && ctx.state === 'running') return
 
     this.playUnlockTone()
     void ctx
@@ -346,7 +369,7 @@ export class SoundPlayer {
       .then(() => {
         if (this.disposed || ctx.state !== 'running') return
         this.unlocked = true
-        this.removeUnlockListeners()
+        this.nextNoteTime = ctx.currentTime + 0.05
         this.applyGain()
       })
       .catch(() => {

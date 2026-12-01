@@ -10,14 +10,7 @@ import {
 } from './game/gameSave'
 import type { StoredPigeonStats } from './game/gameSave'
 import type { Environment } from './game/constants'
-import {
-  disablePushNotifications,
-  enablePushNotifications,
-  getInitialPushStatus,
-  registerServiceWorker,
-  syncPushState,
-  type PushStatus,
-} from './game/pushNotifications'
+// push 알림은 제거되어 서버 없이 동작한다.
 import './App.css'
 
 const HUNGER_GAIN = 20
@@ -155,9 +148,6 @@ function App() {
   const [showSplash, setShowSplash] = useState(true)
   const [statsLoaded, setStatsLoaded] = useState(false)
   const [soundSettings, setSoundSettings] = useState(loadSoundSettings)
-  const [pushStatus, setPushStatus] = useState<PushStatus>(getInitialPushStatus)
-  const [pushBusy, setPushBusy] = useState(false)
-  const [pushMessage, setPushMessage] = useState('')
   const nameRef = useRef(name)
   const needsNameSetupRef = useRef(needsNameSetup)
   const hungerRef = useRef(hunger)
@@ -207,7 +197,6 @@ function App() {
     if (!statsLoaded || needsNameSetup) return
     const id = window.setTimeout(() => {
       saveGameSave({ hunger, mood, cleanliness, environment, name })
-      void syncPushState({ hunger, mood, cleanliness })
     }, 400)
     return () => window.clearTimeout(id)
   }, [hunger, mood, cleanliness, environment, name, statsLoaded, needsNameSetup])
@@ -217,7 +206,6 @@ function App() {
     const flush = () => {
       if (needsNameSetupRef.current) return
       saveGameSave(statsRef.current)
-      void syncPushState(statsRef.current)
     }
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') flush()
@@ -245,8 +233,16 @@ function App() {
     }
   }, [])
 
+  // push 제거 후 남아 있을 수 있는 기존 서비스 워커를 정리한다.
   useEffect(() => {
-    void registerServiceWorker()
+    void navigator.serviceWorker
+      ?.getRegistrations()
+      .then((registrations) => {
+        registrations.forEach((registration) => {
+          void registration.unregister()
+        })
+      })
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -352,17 +348,7 @@ function App() {
   }, [])
   const handleLoadComplete = useCallback(() => setLoadProgress(100), [])
 
-  const handlePushToggle = useCallback(async () => {
-    if (pushBusy) return
-    setPushBusy(true)
-    const result =
-      pushStatus === 'enabled'
-        ? await disablePushNotifications()
-        : await enablePushNotifications(statsRef.current)
-    setPushStatus(result.status)
-    setPushMessage(result.message)
-    setPushBusy(false)
-  }, [pushBusy, pushStatus])
+
 
   const handleSetupNameSubmit = useCallback(() => {
     const nextName = getValidName(setupNameDraft)
@@ -608,10 +594,6 @@ function App() {
               <strong>홈화면에 추가</strong>를 선택하면 앱처럼 사용할 수 있습니다.
             </li>
             <li>
-              <strong>알림</strong>: 브라우저 알림을 허용하지 않으면 알림을 받을 수
-              없습니다. 설정에서 알림을 켜면 상태가 60 이하로 떨어질 때 알려드립니다.
-            </li>
-            <li>
               <strong>시간 경과</strong>: 60초마다 상태값이 2씩 줄고, 게임을
               종료한 동안의 감소는 최대 24시간까지만 반영됩니다.
             </li>
@@ -707,33 +689,7 @@ function App() {
                 </button>
               </div>
             </div>
-            <div className="settings-section">
-              <span className="settings-section__title">알림</span>
-              <button
-                type="button"
-                className="modal-button"
-                disabled={
-                  pushBusy ||
-                  pushStatus === 'unsupported' ||
-                  pushStatus === 'denied'
-                }
-                onClick={handlePushToggle}
-              >
-                {pushBusy
-                  ? '처리 중...'
-                  : pushStatus === 'enabled'
-                    ? '알림 끄기'
-                    : pushStatus === 'denied'
-                      ? '알림 차단됨'
-                      : pushStatus === 'unsupported'
-                        ? '알림 미지원'
-                        : '알림 켜기'}
-              </button>
-              <p className="settings-hint">
-                {pushMessage ||
-                  '브라우저 알림을 허용하지 않으면 알림을 받을 수 없습니다.'}
-              </p>
-            </div>
+
             <div className="settings-section">
               <span className="settings-section__title">소리</span>
               <div className="sound-group">

@@ -10,14 +10,4 @@ export default defineConfig({
     builtinDevTools: { integrations: { vite: false } },
   },
   plugins: [react()],
-  server: {
-    proxy: {
-      '/api': 'http://localhost:8787',
-    },
-  },
-  preview: {
-    proxy: {
-      '/api': 'http://localhost:8787',
-    },
-  },
 })
